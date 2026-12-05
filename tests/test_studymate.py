@@ -1,0 +1,186 @@
+"""Comprehensive automated test suite for StudyMate AI."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+import pytest
+
+import ai_tutor
+import analytics
+import auth
+import database as db
+import planner
+import prediction
+import reminders
+import subjects
+import tracker
+from utils import calculate_streak, get_risk_level
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    """Point every test at an isolated temporary SQLite database."""
+    db_file = tmp_path / "test_study.db"
+    monkeypatch.setenv("STUDYMATE_DB_PATH", str(db_file))
+    db.init_db()
+    return db_file
+
+
+def test_auth_and_zero_fixed_subjects():
+    ok, _, user1 = auth.register_student("Alice", "alice@example.com", "secret123", 4.0)
+    assert ok and user1 is not None
+
+    # Duplicate email fails
+    ok_dup, _, _ = auth.register_student("Alice Two", "alice@example.com", "secret123", 4.0)
+    assert not ok_dup
+
+    # Wrong password fails, right password succeeds
+    ok_bad, _, _ = auth.authenticate_student("alice@example.com", "wrongpass")
+    assert not ok_bad
+    ok_good, _, logged = auth.authenticate_student("alice@example.com", "secret123")
+    assert ok_good and logged["id"] == user1["id"]
+
+    # Zero fixed subjects for new user
+    assert db.get_subjects(user1["id"]) == []
+
+
+def test_user_isolation_and_crud():
+    _, _, u1 = auth.register_student("User One", "u1@example.com", "pass1234")
+    _, _, u2 = auth.register_student("User Two", "u2@example.com", "pass1234")
+    assert u1 and u2
+
+    sid1 = db.add_subject(u1["id"], "Quantum Physics", (date.today() + timedelta(days=12)).strftime("%Y-%m-%d"), 88.0, "Hard")
+    tid1 = db.add_topic(u1["id"], sid1, "Wave Functions", "Hard", "Learning", 40.0, 1, "Schrodinger equation")
+
+    # User 2 cannot see User 1's subjects or topics
+    assert db.get_subjects(u2["id"]) == []
+    assert db.get_topics(u2["id"]) == []
+    assert len(db.get_subjects(u1["id"])) == 1
+    assert len(db.get_topics(u1["id"], sid1)) == 1
+
+    # Update & delete topic
+    db.update_topic(u1["id"], tid1, "Wave Functions", "Hard", "Practicing", 65.0, 2, "Updated notes")
+    updated = db.get_topics(u1["id"], sid1)[0]
+    assert updated["completion_pct"] == 65.0
+    assert updated["status"] == "Practicing"
+
+
+def test_study_tracker_and_streaks():
+    _, _, u = auth.register_student("Sara", "sara@example.com", "pass1234")
+    sid = db.add_subject(u["id"], "Calculus", (date.today() + timedelta(days=15)).strftime("%Y-%m-%d"), 85.0, "Medium")
+    tid = db.add_topic(u["id"], sid, "Integrals", "Medium", "Learning", 50.0, 1, "")
+
+    now = datetime.now().replace(hour=19, minute=0, second=0, microsecond=0)
+    for d_off in range(3):
+        st_dt = now - timedelta(days=d_off)
+        en_dt = st_dt + timedelta(seconds=3600)
+        db.add_study_session(
+            u["id"], sid, tid, "Pomodoro", 3600, 300, 3900,
+            st_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            en_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            st_dt.strftime("%Y-%m-%d"),
+        )
+
+    stats = tracker.compute_study_stats(u["id"])
+    assert stats["today_seconds"] == 3600
+    assert stats["week_seconds"] == 3 * 3600
+    assert stats["current_streak"] == 3
+    assert "Evening" in stats["productive_time"]
+
+    cur, best = calculate_streak([date.today().strftime("%Y-%m-%d"), (date.today() - timedelta(days=1)).strftime("%Y-%m-%d")])
+    assert cur == 2 and best == 2
+
+
+def test_ml_prediction_and_risk_levels():
+    assert get_risk_level(82.0)[0] == "Safe"
+    assert get_risk_level(68.0)[0] == "Needs Improvement"
+    assert get_risk_level(54.0)[0] == "High Risk"
+
+    _, _, u = auth.register_student("Bilal", "bilal@example.com", "pass1234")
+    assert db.load_demo_data(u["id"]) is True
+
+    res = prediction.get_student_predictions(u["id"])
+    pred_df = res["subject_predictions"]
+    assert len(pred_df) == 3
+    assert set(res["bundle"].metrics.keys()) == {"Linear Regression", "Random Forest"}
+    for _, r in pred_df.iterrows():
+        assert 0.0 <= r["lr_predicted"] <= 100.0
+        assert 0.0 <= r["rf_predicted"] <= 100.0
+        assert 0.0 <= r["predicted_score"] <= 100.0
+        assert r["risk_level"] in {"Safe", "Needs Improvement", "High Risk"}
+
+
+def test_smart_planner_feedback_loop():
+    _, _, u = auth.register_student("Zoya", "zoya@example.com", "pass1234")
+    db.load_demo_data(u["id"])
+
+    tasks = planner.generate_daily_plan(u["id"], available_hours=3.0)
+    assert len(tasks) >= 2
+    first_task = tasks[0]
+    if first_task.get("topic_id"):
+        before_topic = [t for t in db.get_topics(u["id"]) if t["id"] == first_task["topic_id"]][0]
+        updated_pred = planner.complete_plan_task(u["id"], first_task["id"], True)
+        after_topic = [t for t in db.get_topics(u["id"]) if t["id"] == first_task["topic_id"]][0]
+        assert after_topic["completion_pct"] >= before_topic["completion_pct"]
+        assert after_topic["revision_count"] == before_topic["revision_count"] + 1
+        assert updated_pred["overall_predicted"] > 0
+
+
+def test_ai_tutor_offline_fallback(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _, _, u = auth.register_student("Omar", "omar@example.com", "pass1234")
+    sid = db.add_subject(u["id"], "Biology", None, 80.0, "Medium")
+    sub = db.get_subject(u["id"], sid)
+    reply, used_live = ai_tutor.ask_claude_tutor(u["id"], "Give me MCQs on cell division", selected_subject=sub)
+    assert used_live is False
+    assert "Biology" in reply
+
+
+def test_reminders_and_exports():
+    _, _, u = auth.register_student("Hina", "hina@example.com", "pass1234")
+    db.load_demo_data(u["id"])
+    added = reminders.generate_smart_reminders(u["id"])
+    assert added >= 1
+
+    preds = prediction.get_student_predictions(u["id"])
+    stats = tracker.compute_study_stats(u["id"])
+    csv_bytes = analytics.generate_progress_csv(preds["subject_predictions"])
+    pdf_bytes = analytics.generate_progress_pdf(u, preds, stats)
+
+    assert b"subject_name" in csv_bytes
+    assert pdf_bytes.startswith(b"%PDF")
+
+    db.clear_user_data(u["id"])
+    assert db.get_subjects(u["id"]) == []
+
+
+def test_legacy_flask_db_migration(tmp_path, monkeypatch):
+    import sqlite3
+
+    legacy_db = tmp_path / "legacy_study.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.execute("CREATE TABLE subjects(name TEXT PRIMARY KEY, marks REAL)")
+    conn.execute("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT, seconds REAL)")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("STUDYMATE_DB_PATH", str(legacy_db))
+    db.init_db()
+    _, _, u = auth.register_student("Legacy Tester", "legacy@example.com", "pass1234")
+    assert db.get_subjects(u["id"]) == []
+
+
+def test_ai_tutor_context_and_performance_summary():
+    _, _, u = auth.register_student("Context Tester", "ctx@example.com", "pass1234")
+    db.load_demo_data(u["id"])
+    summary_df = subjects.get_subject_performance_summary(u["id"])
+    assert len(summary_df) == 3
+
+    subs = db.get_subjects(u["id"])
+    topics = db.get_topics(u["id"], subs[0]["id"])
+    ctx = ai_tutor.build_student_context(u["id"], subs[0], topics[0])
+    assert subs[0]["name"] in ctx
+    assert topics[0]["name"] in ctx
+    assert "Weekly Study Hours:" in ctx
+

@@ -1,0 +1,13 @@
+streamlit>=1.41.0
+pandas>=2.2.0
+numpy>=2.0.0
+scikit-learn>=1.5.0
+plotly>=5.24.0
+matplotlib>=3.9.0
+anthropic>=0.49.0
+python-dotenv>=1.0.1
+fpdf2>=2.8.1
+SpeechRecognition>=3.12.0
+pytest>=8.3.0
+# Optional push notifications via Firebase Cloud Messaging:
+# firebase-admin>=6.6.0

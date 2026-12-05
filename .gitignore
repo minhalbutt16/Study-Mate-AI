@@ -1,0 +1,19 @@
+# Environment & Secrets
+.env
+*.pem
+*.key
+.streamlit/secrets.toml
+
+# Python & Virtual Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Local SQLite Databases & IDE
+data/*.db
+data/*.db-journal
+.idea/
+.vscode/
