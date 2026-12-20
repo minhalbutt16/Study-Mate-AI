@@ -421,7 +421,7 @@ def render_documents_page(user_id: int) -> None:
     if not subjects:
         render_empty_state(
             "Create a Subject First",
-            "Add your custom subject in 'Subjects & Marks' (or load demo data), then upload your PDF, Word, or PPT slides here.",
+            "Add your custom subject in 'Subjects & Marks', then upload your PDF, Word, or PPT slides here.",
             "📄",
         )
         return

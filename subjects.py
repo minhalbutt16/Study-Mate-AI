@@ -157,7 +157,7 @@ def render_subjects_page(user_id: int) -> None:
         if summary_df.empty:
             render_empty_state(
                 "No Subjects Created Yet",
-                "Add your own subjects above (e.g., Physics, Calculus, Biology, Marketing) or load optional demo data from the sidebar.",
+                "Add your own subjects above (e.g., Physics, Calculus, Biology, Marketing) to start tracking your study progress.",
                 "📘",
             )
         else:

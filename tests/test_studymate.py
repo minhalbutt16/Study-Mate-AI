@@ -19,6 +19,27 @@ import tracker
 from utils import calculate_streak, get_risk_level
 
 
+def _seed_sample_student(user_id: int) -> None:
+    """Create sample subjects, topics, sessions, and marks for unit tests."""
+    today = datetime.now()
+    samples = [
+        ("Algorithms", 14, 85.0, "Hard", "#6366F1", "Dynamic Programming", 35.0, 58.0),
+        ("Database Systems", 21, 88.0, "Medium", "#10B981", "Normalization", 90.0, 86.0),
+        ("Linear Algebra", 9, 80.0, "Hard", "#EC4899", "Eigenvalues", 40.0, 50.0),
+    ]
+    for name, days_ahead, target, diff, color, topic_name, comp, score in samples:
+        sid = db.add_subject(user_id, name, (today + timedelta(days=days_ahead)).strftime("%Y-%m-%d"), target, diff, color)
+        tid = db.add_topic(user_id, sid, topic_name, diff, "Learning", comp, 1, "Sample notes")
+        db.add_performance_record(user_id, sid, "Quiz", f"{name} Quiz 1", score, 100.0, 90.0, 6)
+        st_dt = (today - timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+        db.add_study_session(
+            user_id, sid, tid, "Pomodoro", 3600, 300, 3900,
+            st_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            (st_dt + timedelta(seconds=3900)).strftime("%Y-%m-%d %H:%M:%S"),
+            st_dt.strftime("%Y-%m-%d"),
+        )
+
+
 @pytest.fixture(autouse=True)
 def isolated_db(tmp_path, monkeypatch):
     """Point every test at an isolated temporary SQLite database."""
@@ -99,7 +120,7 @@ def test_ml_prediction_and_risk_levels():
     assert get_risk_level(54.0)[0] == "High Risk"
 
     _, _, u = auth.register_student("Bilal", "bilal@example.com", "pass1234")
-    assert db.load_demo_data(u["id"]) is True
+    _seed_sample_student(u["id"])
 
     res = prediction.get_student_predictions(u["id"])
     pred_df = res["subject_predictions"]
@@ -114,7 +135,7 @@ def test_ml_prediction_and_risk_levels():
 
 def test_smart_planner_feedback_loop():
     _, _, u = auth.register_student("Zoya", "zoya@example.com", "pass1234")
-    db.load_demo_data(u["id"])
+    _seed_sample_student(u["id"])
 
     tasks = planner.generate_daily_plan(u["id"], available_hours=3.0)
     assert len(tasks) >= 2
@@ -149,7 +170,7 @@ def test_ai_tutor_offline_fallback(monkeypatch):
 
 def test_reminders_and_exports():
     _, _, u = auth.register_student("Hina", "hina@example.com", "pass1234")
-    db.load_demo_data(u["id"])
+    _seed_sample_student(u["id"])
     added = reminders.generate_smart_reminders(u["id"])
     assert added >= 1
 
@@ -183,7 +204,7 @@ def test_legacy_flask_db_migration(tmp_path, monkeypatch):
 
 def test_ai_tutor_context_and_performance_summary():
     _, _, u = auth.register_student("Context Tester", "ctx@example.com", "pass1234")
-    db.load_demo_data(u["id"])
+    _seed_sample_student(u["id"])
     summary_df = subjects.get_subject_performance_summary(u["id"])
     assert len(summary_df) == 3
 

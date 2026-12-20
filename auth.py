@@ -157,5 +157,5 @@ def render_auth_page() -> None:
 
         st.caption(
             "Every student account is private and starts completely blank. "
-            "After signing in, add your own subjects or use the optional 'Load Demo Data' button in the sidebar."
+            "After signing in, add your own custom subjects, chapters, exam dates, and study goals."
         )

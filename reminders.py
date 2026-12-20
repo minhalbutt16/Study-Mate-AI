@@ -295,10 +295,7 @@ def render_reminders_page(user_id: int) -> None:
                 db.delete_reminder(user_id, rid)
                 st.rerun()
 
-    with st.expander("📲 How to Open & Install StudyMate AI on Your Phone (Android / iPhone)", expanded=True):
-        from utils import get_local_ip
-
-        lan_ip = get_local_ip()
+    with st.expander("📲 How to Install StudyMate AI on Your Phone (Android / iPhone)", expanded=True):
         st.iframe(
             """
             <div style="display:flex; flex-direction:column; gap:0.5rem; font-family:system-ui,sans-serif;">
@@ -316,7 +313,7 @@ def render_reminders_page(user_id: int) -> None:
                     msgEl.textContent = "✅ StudyMate AI is already running in installed App mode!";
                     btnEl.style.display = "none";
                 } else if (!pWin.isSecureContext) {
-                    msgEl.textContent = "⚠️ Opened over plain HTTP (" + pWin.location.origin + "). Open the HTTPS link from run_mobile_app.bat to enable 1-tap Mobile App install.";
+                    msgEl.textContent = "⚠️ Open this app over HTTPS to enable 1-tap Mobile App install.";
                 } else if (pWin.__smInstallPrompt) {
                     msgEl.textContent = "✅ Ready to install as a standalone app!";
                 } else {
@@ -334,7 +331,7 @@ def render_reminders_page(user_id: int) -> None:
                 } else {
                     msgEl.textContent = pWin.isSecureContext
                         ? "In Chrome tap ⋮ -> 'Install app' (or 'Add to Home screen'). On iPhone Safari tap Share (⬆️) -> 'Add to Home Screen'."
-                        : "Open the HTTPS link from run_mobile_app.bat on your phone first (browsers block app install over plain http://192.168.x.x).";
+                        : "Open this app over HTTPS on your phone to install.";
                 }
             };
             </script>
@@ -342,12 +339,10 @@ def render_reminders_page(user_id: int) -> None:
             height=95,
         )
         st.markdown(
-            f"""
-            **1-Click Mobile App Mode (`run_mobile_app.bat`):**
-            - Double-click **`run_mobile_app.bat`** on your PC — it starts StudyMate AI with root PWA support AND opens an **`https://....trycloudflare.com`** link that works on **Wi-Fi and Mobile Data**!
-            - **Android (Chrome):** Open the `https://` link → tap **📲 Install StudyMate AI App Now** (or **⋮ → Install app**).
-            - **iPhone (Safari):** Open the `https://` link → tap **Share (⬆️) → Add to Home Screen**.
-            - **Local Wi-Fi Browser Only:** `http://{lan_ip}:8501` *(browser tab only; HTTPS is required by Android/iOS for full app installation)*.
+            """
+            **Install on Mobile (Works on Wi-Fi & Mobile Data):**
+            - **Android (Chrome):** Open this live app link → tap **⋮ (Menu) → Install app** (or **Add to Home screen**).
+            - **iPhone / iPad (Safari):** Open this live app link → tap **Share (⬆️) → Add to Home Screen**.
             """
         )
 

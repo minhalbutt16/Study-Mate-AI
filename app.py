@@ -20,7 +20,6 @@ from subjects import render_subjects_page
 from tracker import compute_study_stats, render_tracker_page
 from utils import (
     format_hours_short,
-    get_local_ip,
     inject_theme_css,
     plotly_theme,
     render_badge,
@@ -79,8 +78,7 @@ def render_dashboard_page(user: dict) -> None:
     if not subjects:
         render_empty_state(
             "Your StudyMate AI Workspace is Ready!",
-            "You have no fixed subjects — start by creating your own custom subjects, chapters, and exam dates in 'Subjects & Marks', "
-            "or click 'Load Demo Data' in the sidebar for an instant exhibition walkthrough.",
+            "You have no fixed subjects — start by creating your own custom subjects, chapters, and exam dates in 'Subjects & Marks'.",
             "🎓",
         )
         c1, c2, c3 = st.columns(3)
@@ -89,7 +87,7 @@ def render_dashboard_page(user: dict) -> None:
         with c2:
             render_kpi_card("Step 2", "Track Study", "Use Live Timer or Pomodoro (25/5) to log focus", "#10B981")
         with c3:
-            render_kpi_card("Step 3", "AI & Predictions", "Predict exam scores, generate plans & ask Claude", "#EC4899")
+            render_kpi_card("Step 3", "AI & Predictions", "Predict exam scores, generate plans & ask AI Tutor", "#EC4899")
         return
 
     stats = compute_study_stats(user_id)
@@ -224,26 +222,12 @@ def main() -> None:
             st.rerun()
 
         st.divider()
-        st.caption("Exhibition & Demo Tools")
-        if st.button("✨ Load Demo Data", use_container_width=True):
-            loaded = db.load_demo_data(user_id)
-            if loaded:
-                st.success("Sample subjects, topics, sessions, marks & reminders loaded!")
-                st.rerun()
-            else:
-                st.info("You already have custom subjects. Reset first if you want fresh demo data.")
-
         with st.expander("🧹 Reset My Study Data"):
             confirm_reset = st.checkbox("Confirm clearing all my subjects & logs")
             if st.button("Reset Data", disabled=not confirm_reset, use_container_width=True):
                 db.clear_user_data(user_id)
                 st.warning("All study data cleared. Account remains active.")
                 st.rerun()
-
-        st.divider()
-        lan_ip = get_local_ip()
-        if lan_ip and lan_ip != "127.0.0.1":
-            st.caption(f"📱 **Mobile (Same Wi-Fi):**\n`http://{lan_ip}:8501`")
 
         if st.button("🚪 Logout", use_container_width=True):
             logout()

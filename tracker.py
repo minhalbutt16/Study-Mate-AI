@@ -194,7 +194,7 @@ def render_tracker_page(user_id: int) -> None:
     if not subjects:
         render_empty_state(
             "No Subjects Available to Track",
-            "Create at least one custom subject in 'Subjects & Marks' (or load demo data) to start your live study timer.",
+            "Create at least one custom subject in 'Subjects & Marks' to start your live study timer.",
             "⏱️",
         )
         return

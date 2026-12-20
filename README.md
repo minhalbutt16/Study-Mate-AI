@@ -81,24 +81,19 @@ GEMINI_MODEL=gemini-4-hydrogen
 
 > **Note:** Never hard-code API keys in source files. If no key is set during setup, StudyMate AI gracefully uses an offline study-coach fallback without crashing, and you can also paste your free key temporarily inside the **AI Study Tutor** page.
 
-### 4. Run the Application (1-Click or CLI)
+### 4. Run & Deploy
 
-**Windows 1-Click Direct Launch (Desktop + Mobile Wi-Fi):**
-Double-click [`run_studymate.bat`](run_studymate.bat) (or run `.\run_studymate.bat` in terminal). It automatically uses `.venv`, binds to `0.0.0.0:8501`, prints your Mobile Wi-Fi URL (`http://<PC_IP>:8501`), and opens `http://localhost:8501`.
-
-**Or run manually from CLI:**
+**Run Locally:**
 ```powershell
-.\.venv\Scripts\streamlit.exe run app.py
+streamlit run app.py
 ```
 
-#### Running & Installing as a Mobile App (Android / iPhone)
-- **1-Click Installable Mobile App (Recommended — Wi-Fi & Mobile Data):**
-  1. Double-click **[`run_mobile_app.bat`](run_mobile_app.bat)** (`pwa_proxy.py` + `cloudflared` HTTPS tunnel).
-  2. Open the printed **`https://....trycloudflare.com`** link on your phone (mobile browsers require HTTPS for app installation and microphone input).
-  3. **Android (Chrome):** Tap **⋮ → Install app** (or tap **Install StudyMate AI App Now** inside **Reminders & PWA**).
-  4. **iPhone (Safari):** Tap **Share (⬆️) → Add to Home Screen**.
-- **Same Wi-Fi Browser Only:** Double-click [`run_studymate.bat`](run_studymate.bat) and open `http://<YOUR_PC_IP>:8501` *(allow TCP port `8501` via [`allow_mobile_wifi.bat`](allow_mobile_wifi.bat) if blocked)*.
-- **Permanent 24/7 Cloud URL:** Push this repo to GitHub and deploy free on [Streamlit Community Cloud](https://share.streamlit.io).
+**Live on Streamlit Community Cloud:**
+Deployed directly from GitHub (`main` branch, `app.py` entrypoint) with `GEMINI_API_KEY` configured under **Settings → Secrets**.
+
+#### Install on Mobile (Android / iPhone)
+- **Android (Chrome):** Open the live Streamlit URL → tap **⋮ → Install app** (or **Add to Home screen**).
+- **iPhone / iPad (Safari):** Open the live Streamlit URL → tap **Share (⬆️) → Add to Home Screen**.
 
 ### 5. Run Automated Tests
 
@@ -118,7 +113,7 @@ pytest tests/ -v
 ## 🎤 University Exhibition Presentation Script (3-Minute Demo Flow)
 
 1. **Hook & Account Privacy (20s)**: *"Welcome to StudyMate AI. Unlike static planners with preset courses, every student creates a private account and defines their own subjects, syllabus topics, and exam targets."* -> Sign up or log in.
-2. **Custom Setup / Demo Load (25s)**: *"Let's add a custom subject or click 'Load Demo Data' to populate sample university subjects, chapters, and quiz marks."* -> Open **Subjects & Marks** to show custom difficulty, exam countdown, and notes.
+2. **Custom Setup & Auto-Prep (25s)**: *"Let's add a custom subject and upload a PDF, Word file, or PPT slide deck in Books & Docs to generate a calm summary, MCQs, Short Questions, and Long Questions."*
 3. **Live Focus Tracking (25s)**: *"Students track real-time focus using our Standard Timer or 25/5 Pomodoro mode."* -> Open **Live Study Timer**, click **Start Study**, pause briefly, then **Stop & Save Session** to show today's hours & streak updating live.
 4. **Machine Learning Score Predictor (40s)**: *"Next, Scikit-learn trains both Linear Regression and a Random Forest Regressor across 9 student features — weekly hours, quiz averages, topic completion, revisions, confidence, and days before the exam."* -> Open **AI Predictions**, point out **Safe / Needs Improvement / High Risk** badges, feature importances, and drag the **What-If Simulator** slider.
 5. **Voice-Enabled Claude AI Tutor (40s)**: *"When a student struggles with a weak topic, they select it and either type or tap the microphone."* -> Open **Claude AI Tutor**, select a weak subject/topic, click **Tap to Speak** (or **Generate 5 MCQs**), and toggle **Read Aloud**.
