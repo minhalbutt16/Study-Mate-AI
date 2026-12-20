@@ -12,6 +12,7 @@ import database as db
 from ai_tutor import render_ai_tutor_page
 from analytics import render_analytics_page
 from auth import logout, render_auth_page
+from documents import render_documents_page
 from planner import render_planner_page
 from prediction import get_student_predictions, render_prediction_page
 from reminders import get_due_reminders, inject_pwa_head_tags, render_reminders_page
@@ -19,6 +20,7 @@ from subjects import render_subjects_page
 from tracker import compute_study_stats, render_tracker_page
 from utils import (
     format_hours_short,
+    get_local_ip,
     inject_theme_css,
     plotly_theme,
     render_badge,
@@ -27,6 +29,29 @@ from utils import (
 )
 
 load_dotenv()
+
+from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
+
+# Allow running `python app.py` directly (e.g. PyCharm's Run button) without manual terminal commands
+if __name__ == "__main__" and get_script_run_ctx() is None:
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            __file__,
+            "--server.address",
+            "0.0.0.0",
+            "--server.port",
+            "8501",
+        ],
+        check=False,
+    )
+    sys.exit(0)
 
 st.set_page_config(
     page_title="StudyMate AI",
@@ -171,6 +196,14 @@ def render_dashboard_page(user: dict) -> None:
                     f"(*{t['activity']}*, {t['recommended_minutes']} min)"
                 )
 
+        st.subheader("📄 Study Packs (Books & Slides)")
+        docs = db.get_study_documents(user_id)
+        if not docs:
+            st.info("Upload PDFs, Word notes, or PPT slides in 'Books & Docs' for calm summaries & auto-quizzes.")
+        else:
+            for d in docs[:3]:
+                st.markdown(f"📘 **{d['filename']}** ({d['subject_name']}) — *{d['word_count']} words*")
+
 
 def main() -> None:
     user = st.session_state.get("user")
@@ -208,6 +241,10 @@ def main() -> None:
                 st.rerun()
 
         st.divider()
+        lan_ip = get_local_ip()
+        if lan_ip and lan_ip != "127.0.0.1":
+            st.caption(f"📱 **Mobile (Same Wi-Fi):**\n`http://{lan_ip}:8501`")
+
         if st.button("🚪 Logout", use_container_width=True):
             logout()
             st.rerun()
@@ -217,9 +254,10 @@ def main() -> None:
     pages = [
         st.Page(lambda: render_dashboard_page(user), title="Dashboard", icon=":material/dashboard:", url_path="dashboard", default=True),
         st.Page(lambda: render_subjects_page(user_id), title="Subjects & Marks", icon=":material/menu_book:", url_path="subjects"),
+        st.Page(lambda: render_documents_page(user_id), title="Books & Docs", icon=":material/description:", url_path="documents"),
         st.Page(lambda: render_tracker_page(user_id), title="Live Study Timer", icon=":material/timer:", url_path="tracker"),
         st.Page(lambda: render_prediction_page(user_id, theme_mode), title="AI Predictions", icon=":material/psychology:", url_path="predictions"),
-        st.Page(lambda: render_ai_tutor_page(user_id), title="Claude AI Tutor", icon=":material/smart_toy:", url_path="tutor"),
+        st.Page(lambda: render_ai_tutor_page(user_id), title="AI Study Tutor", icon=":material/smart_toy:", url_path="tutor"),
         st.Page(lambda: render_planner_page(user_id), title="Smart Study Planner", icon=":material/event_note:", url_path="planner"),
         st.Page(lambda: render_reminders_page(user_id), title="Reminders & PWA", icon=":material/notifications_active:", url_path="reminders"),
         st.Page(lambda: render_analytics_page(user, theme_mode), title="Analytics & Reports", icon=":material/analytics:", url_path="analytics"),

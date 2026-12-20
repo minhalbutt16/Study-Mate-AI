@@ -6,6 +6,7 @@ cascades, per-user isolated CRUD operations, and opt-in demo data loading.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -168,6 +169,43 @@ def init_db() -> None:
                 is_sent INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+                FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS study_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                subject_id INTEGER NOT NULL,
+                topic_id INTEGER,
+                filename TEXT NOT NULL,
+                file_type TEXT NOT NULL,
+                word_count INTEGER NOT NULL DEFAULT 0,
+                extracted_text TEXT NOT NULL DEFAULT '',
+                calm_summary TEXT NOT NULL DEFAULT '',
+                key_concepts_json TEXT NOT NULL DEFAULT '[]',
+                difficulty_estimate TEXT NOT NULL DEFAULT 'Medium',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+                FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS generated_prep_sets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                document_id INTEGER,
+                subject_id INTEGER NOT NULL,
+                topic_id INTEGER,
+                title TEXT NOT NULL,
+                mcqs_json TEXT NOT NULL DEFAULT '[]',
+                short_questions_json TEXT NOT NULL DEFAULT '[]',
+                long_questions_json TEXT NOT NULL DEFAULT '[]',
+                last_quiz_score REAL,
+                attempts_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (document_id) REFERENCES study_documents(id) ON DELETE CASCADE,
                 FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
                 FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
             );
@@ -766,12 +804,186 @@ def delete_reminder(user_id: int, reminder_id: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Study Documents & Auto-Generated Prep Sets
+# ---------------------------------------------------------------------------
+
+def add_study_document(
+    user_id: int,
+    subject_id: int,
+    filename: str,
+    file_type: str,
+    extracted_text: str,
+    calm_summary: str = "",
+    key_concepts: list[str] | None = None,
+    difficulty_estimate: str = "Medium",
+    topic_id: int | None = None,
+) -> int:
+    words = len(extracted_text.split())
+    concepts_json = json.dumps(key_concepts or [], ensure_ascii=False)
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO study_documents (
+                user_id, subject_id, topic_id, filename, file_type, word_count,
+                extracted_text, calm_summary, key_concepts_json, difficulty_estimate
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                subject_id,
+                topic_id,
+                filename.strip(),
+                file_type.strip().lower(),
+                words,
+                extracted_text,
+                calm_summary.strip(),
+                concepts_json,
+                difficulty_estimate,
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def get_study_documents(
+    user_id: int,
+    subject_id: int | None = None,
+    topic_id: int | None = None,
+) -> list[dict[str, Any]]:
+    query = """
+        SELECT d.*, s.name AS subject_name, s.color AS subject_color,
+               t.name AS topic_name
+        FROM study_documents d
+        JOIN subjects s ON s.id = d.subject_id
+        LEFT JOIN topics t ON t.id = d.topic_id
+        WHERE d.user_id = ?
+    """
+    params: list[Any] = [user_id]
+    if subject_id is not None:
+        query += " AND d.subject_id = ?"
+        params.append(subject_id)
+    if topic_id is not None:
+        query += " AND d.topic_id = ?"
+        params.append(topic_id)
+    query += " ORDER BY d.created_at DESC, d.id DESC"
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+    result = _rows_to_dicts(rows)
+    for item in result:
+        try:
+            item["key_concepts"] = json.loads(item.get("key_concepts_json") or "[]")
+        except json.JSONDecodeError:
+            item["key_concepts"] = []
+    return result
+
+
+def delete_study_document(user_id: int, doc_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "DELETE FROM study_documents WHERE id = ? AND user_id = ?",
+            (doc_id, user_id),
+        )
+
+
+def save_prep_set(
+    user_id: int,
+    subject_id: int,
+    title: str,
+    mcqs: list[dict[str, Any]],
+    short_questions: list[dict[str, Any]],
+    long_questions: list[dict[str, Any]],
+    document_id: int | None = None,
+    topic_id: int | None = None,
+) -> int:
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO generated_prep_sets (
+                user_id, document_id, subject_id, topic_id, title,
+                mcqs_json, short_questions_json, long_questions_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                document_id,
+                subject_id,
+                topic_id,
+                title.strip(),
+                json.dumps(mcqs, ensure_ascii=False),
+                json.dumps(short_questions, ensure_ascii=False),
+                json.dumps(long_questions, ensure_ascii=False),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def get_prep_sets(
+    user_id: int,
+    subject_id: int | None = None,
+    document_id: int | None = None,
+) -> list[dict[str, Any]]:
+    query = """
+        SELECT p.*, s.name AS subject_name, t.name AS topic_name, d.filename AS document_name
+        FROM generated_prep_sets p
+        JOIN subjects s ON s.id = p.subject_id
+        LEFT JOIN topics t ON t.id = p.topic_id
+        LEFT JOIN study_documents d ON d.id = p.document_id
+        WHERE p.user_id = ?
+    """
+    params: list[Any] = [user_id]
+    if subject_id is not None:
+        query += " AND p.subject_id = ?"
+        params.append(subject_id)
+    if document_id is not None:
+        query += " AND p.document_id = ?"
+        params.append(document_id)
+    query += " ORDER BY p.created_at DESC, p.id DESC"
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+    items = _rows_to_dicts(rows)
+    for item in items:
+        for src_col, dest_key in (
+            ("mcqs_json", "mcqs"),
+            ("short_questions_json", "short_questions"),
+            ("long_questions_json", "long_questions"),
+        ):
+            try:
+                item[dest_key] = json.loads(item.get(src_col) or "[]")
+            except json.JSONDecodeError:
+                item[dest_key] = []
+    return items
+
+
+def record_prep_quiz_attempt(user_id: int, prep_id: int, score_pct: float) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE generated_prep_sets
+            SET last_quiz_score = ?, attempts_count = attempts_count + 1
+            WHERE id = ? AND user_id = ?
+            """,
+            (round(float(score_pct), 1), prep_id, user_id),
+        )
+
+
+def delete_prep_set(user_id: int, prep_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "DELETE FROM generated_prep_sets WHERE id = ? AND user_id = ?",
+            (prep_id, user_id),
+        )
+
+
+# ---------------------------------------------------------------------------
 # Demo Data Management (Opt-In Only)
 # ---------------------------------------------------------------------------
 
 def clear_user_data(user_id: int) -> None:
     """Remove all study data belonging to a user while preserving the account."""
     with get_connection() as conn:
+        conn.execute("DELETE FROM generated_prep_sets WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM study_documents WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM reminders WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM study_plans WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM ai_chats WHERE user_id = ?", (user_id,))
@@ -857,7 +1069,9 @@ def load_demo_data(user_id: int) -> bool:
         },
     ]
 
-    for sub in demo_subjects:
+    first_sub_id: int | None = None
+    first_topic_id: int | None = None
+    for sub_idx, sub in enumerate(demo_subjects):
         sub_id = add_subject(
             user_id=user_id,
             name=sub["name"],
@@ -866,6 +1080,8 @@ def load_demo_data(user_id: int) -> bool:
             difficulty=sub["difficulty"],
             color=sub["color"],
         )
+        if sub_idx == 0:
+            first_sub_id = sub_id
         topic_ids: list[int] = []
         for t_name, t_diff, t_status, t_pct, t_rev, t_notes in sub["topics"]:
             tid = add_topic(
@@ -879,6 +1095,8 @@ def load_demo_data(user_id: int) -> bool:
                 notes=t_notes,
             )
             topic_ids.append(tid)
+        if sub_idx == 0 and topic_ids:
+            first_topic_id = topic_ids[0]
 
         for idx, (r_type, r_title, score, max_s, att, conf) in enumerate(sub["records"]):
             rec_dt = (today - timedelta(days=(len(sub["records"]) - idx) * 4)).strftime("%Y-%m-%d %H:%M:%S")
@@ -924,4 +1142,64 @@ def load_demo_data(user_id: int) -> bool:
         message="Complete 2 Pomodoro cycles on Dynamic Programming.",
         due_at=today.replace(hour=19, minute=0).strftime("%Y-%m-%d %H:%M"),
     )
+
+    if first_sub_id is not None:
+        sample_doc_text = (
+            "Dynamic Programming (DP) solves complex problems by breaking them down into simpler "
+            "overlapping subproblems and storing each subproblem solution once (memoization or tabulation). "
+            "Key properties are Optimal Substructure and Overlapping Subproblems. Classic examples include "
+            "0/1 Knapsack, Longest Common Subsequence (LCS), and Fibonacci sequence."
+        )
+        doc_id = add_study_document(
+            user_id=user_id,
+            subject_id=first_sub_id,
+            topic_id=first_topic_id,
+            filename="Dynamic_Programming_Notes.txt",
+            file_type="txt",
+            extracted_text=sample_doc_text,
+            calm_summary=(
+                "Take a breath — Dynamic Programming is just smart caching! Break a big problem into smaller "
+                "steps, solve each step once, and reuse the answer instead of recalculating it."
+            ),
+            key_concepts=["Optimal Substructure", "Overlapping Subproblems", "Memoization (Top-Down)", "Tabulation (Bottom-Up)", "0/1 Knapsack"],
+            difficulty_estimate="Medium",
+        )
+        save_prep_set(
+            user_id=user_id,
+            subject_id=first_sub_id,
+            topic_id=first_topic_id,
+            document_id=doc_id,
+            title="Dynamic Programming — Calm Prep Pack",
+            mcqs=[
+                {
+                    "question": "Which two properties make a problem suitable for Dynamic Programming?",
+                    "options": [
+                        "Randomness and Greedy Choice",
+                        "Optimal Substructure and Overlapping Subproblems",
+                        "Sorting and Binary Search",
+                        "Graph Cycles and Backtracking",
+                    ],
+                    "answer_index": 1,
+                    "explanation": "DP works when optimal sub-solutions combine into the global optimum and subproblems repeat.",
+                },
+                {
+                    "question": "What is Top-Down Dynamic Programming commonly called?",
+                    "options": ["Tabulation", "Memoization", "Hashing", "Greedy Pruning"],
+                    "answer_index": 1,
+                    "explanation": "Memoization uses recursion plus a cache to store already-computed subproblems.",
+                },
+            ],
+            short_questions=[
+                {
+                    "question": "Explain the difference between Memoization and Tabulation in 2-3 lines.",
+                    "model_answer": "Memoization is top-down recursion with caching, computing only needed states. Tabulation is bottom-up iteration filling a DP table from base cases.",
+                }
+            ],
+            long_questions=[
+                {
+                    "question": "Describe how Dynamic Programming solves the 0/1 Knapsack problem and state its time complexity.",
+                    "answer_outline": "1. Define state dp[i][w] as max value using first i items within capacity w.\n2. Base case: dp[0][w] = 0.\n3. Transition: either skip item i or include it if weight[i] <= w.\n4. Time & Space complexity: O(n * W).",
+                }
+            ],
+        )
     return True

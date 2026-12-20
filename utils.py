@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from datetime import date, datetime, timedelta
 from typing import Iterable
 
@@ -260,3 +261,18 @@ def render_empty_state(title: str, subtitle: str, icon: str = "📚") -> None:
         """,
         unsafe_allow_html=True,
     )
+
+
+def get_local_ip() -> str:
+    """Return the machine's active LAN/Wi-Fi IPv4 address if available."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        return ip
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"

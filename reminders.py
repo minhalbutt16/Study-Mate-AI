@@ -14,24 +14,34 @@ from utils import REMINDER_TYPES, days_until, render_badge, render_empty_state
 
 
 def inject_pwa_head_tags() -> None:
-    """Inject PWA manifest, meta tags, and Service Worker registration into parent document."""
+    """Inject PWA manifest, mobile web-app tags, and Service Worker registration."""
     st.iframe(
         """
         <script>
         (function() {
             try {
-                const doc = window.parent.document;
+                const win = window.parent;
+                const doc = win.document;
                 if (!doc.querySelector('link[rel="manifest"]')) {
                     const manifest = doc.createElement('link');
                     manifest.rel = 'manifest';
-                    manifest.href = '/app/static/manifest.json';
+                    manifest.href = '/manifest.json';
                     doc.head.appendChild(manifest);
                 }
-                if (!doc.querySelector('meta[name="theme-color"]')) {
-                    const meta = doc.createElement('meta');
-                    meta.name = 'theme-color';
-                    meta.content = '#6366F1';
-                    doc.head.appendChild(meta);
+                const metas = [
+                    ['theme-color', '#6366F1'],
+                    ['apple-mobile-web-app-capable', 'yes'],
+                    ['mobile-web-app-capable', 'yes'],
+                    ['apple-mobile-web-app-status-bar-style', 'black-translucent'],
+                    ['apple-mobile-web-app-title', 'StudyMate AI']
+                ];
+                for (const [name, content] of metas) {
+                    if (!doc.querySelector(`meta[name="${name}"]`)) {
+                        const m = doc.createElement('meta');
+                        m.name = name;
+                        m.content = content;
+                        doc.head.appendChild(m);
+                    }
                 }
                 if (!doc.querySelector('link[rel="apple-touch-icon"]')) {
                     const apple = doc.createElement('link');
@@ -39,11 +49,18 @@ def inject_pwa_head_tags() -> None:
                     apple.href = '/app/static/icons/icon-192.png';
                     doc.head.appendChild(apple);
                 }
-                if ('serviceWorker' in window.parent.navigator && !window.parent.__smSwRegistered) {
-                    window.parent.__smSwRegistered = true;
-                    window.parent.navigator.serviceWorker
-                        .register('/app/static/sw.js')
-                        .catch(() => {});
+                if (!win.__smInstallHooked) {
+                    win.__smInstallHooked = true;
+                    win.addEventListener('beforeinstallprompt', (e) => {
+                        e.preventDefault();
+                        win.__smInstallPrompt = e;
+                    });
+                }
+                if ('serviceWorker' in win.navigator && !win.__smSwRegistered) {
+                    win.__smSwRegistered = true;
+                    win.navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+                        win.navigator.serviceWorker.register('/app/static/sw.js').catch(() => {});
+                    });
                 }
             } catch (e) {}
         })();
@@ -277,6 +294,62 @@ def render_reminders_page(user_id: int) -> None:
             if col_act2.button("Delete", key=f"del_rem_{rid}", use_container_width=True):
                 db.delete_reminder(user_id, rid)
                 st.rerun()
+
+    with st.expander("📲 How to Open & Install StudyMate AI on Your Phone (Android / iPhone)", expanded=True):
+        from utils import get_local_ip
+
+        lan_ip = get_local_ip()
+        st.iframe(
+            """
+            <div style="display:flex; flex-direction:column; gap:0.5rem; font-family:system-ui,sans-serif;">
+                <button id="pwa-install-btn" style="padding:0.6rem 1rem; border:none; border-radius:10px; background:#10B981; color:#fff; font-weight:700; cursor:pointer;">
+                    📲 Install StudyMate AI App Now
+                </button>
+                <div id="pwa-install-msg" style="font-size:0.84rem; color:#94A3B8;"></div>
+            </div>
+            <script>
+            const msgEl = document.getElementById("pwa-install-msg");
+            const btnEl = document.getElementById("pwa-install-btn");
+            const pWin = window.parent;
+            const refreshState = () => {
+                if (pWin.matchMedia && pWin.matchMedia('(display-mode: standalone)').matches) {
+                    msgEl.textContent = "✅ StudyMate AI is already running in installed App mode!";
+                    btnEl.style.display = "none";
+                } else if (!pWin.isSecureContext) {
+                    msgEl.textContent = "⚠️ Opened over plain HTTP (" + pWin.location.origin + "). Open the HTTPS link from run_mobile_app.bat to enable 1-tap Mobile App install.";
+                } else if (pWin.__smInstallPrompt) {
+                    msgEl.textContent = "✅ Ready to install as a standalone app!";
+                } else {
+                    msgEl.textContent = "Tap 'Install StudyMate AI App Now' or use browser menu -> Install App / Add to Home Screen.";
+                }
+            };
+            refreshState();
+            btnEl.onclick = async () => {
+                const promptEvent = pWin.__smInstallPrompt;
+                if (promptEvent) {
+                    promptEvent.prompt();
+                    const choice = await promptEvent.userChoice;
+                    msgEl.textContent = choice.outcome === "accepted" ? "✅ Installing StudyMate AI..." : "Install cancelled.";
+                    pWin.__smInstallPrompt = null;
+                } else {
+                    msgEl.textContent = pWin.isSecureContext
+                        ? "In Chrome tap ⋮ -> 'Install app' (or 'Add to Home screen'). On iPhone Safari tap Share (⬆️) -> 'Add to Home Screen'."
+                        : "Open the HTTPS link from run_mobile_app.bat on your phone first (browsers block app install over plain http://192.168.x.x).";
+                }
+            };
+            </script>
+            """,
+            height=95,
+        )
+        st.markdown(
+            f"""
+            **1-Click Mobile App Mode (`run_mobile_app.bat`):**
+            - Double-click **`run_mobile_app.bat`** on your PC — it starts StudyMate AI with root PWA support AND opens an **`https://....trycloudflare.com`** link that works on **Wi-Fi and Mobile Data**!
+            - **Android (Chrome):** Open the `https://` link → tap **📲 Install StudyMate AI App Now** (or **⋮ → Install app**).
+            - **iPhone (Safari):** Open the `https://` link → tap **Share (⬆️) → Add to Home Screen**.
+            - **Local Wi-Fi Browser Only:** `http://{lan_ip}:8501` *(browser tab only; HTTPS is required by Android/iOS for full app installation)*.
+            """
+        )
 
     with st.expander("📱 Optional Firebase Cloud Messaging (FCM) Setup for Mobile Push"):
         user = db.get_user_by_id(user_id) or {}

@@ -10,6 +10,7 @@ import ai_tutor
 import analytics
 import auth
 import database as db
+import documents
 import planner
 import prediction
 import reminders
@@ -128,13 +129,22 @@ def test_smart_planner_feedback_loop():
 
 
 def test_ai_tutor_offline_fallback(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert ai_tutor.resolve_ai_provider("Auto") == ("none", "")
+
     _, _, u = auth.register_student("Omar", "omar@example.com", "pass1234")
     sid = db.add_subject(u["id"], "Biology", None, 80.0, "Medium")
     sub = db.get_subject(u["id"], sid)
     reply, used_live = ai_tutor.ask_claude_tutor(u["id"], "Give me MCQs on cell division", selected_subject=sub)
     assert used_live is False
     assert "Biology" in reply
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    assert ai_tutor.resolve_ai_provider("Auto") == ("gemini", "test-gem-key")
+    from google import genai  # Verify google-genai SDK imports cleanly
+    assert genai is not None
 
 
 def test_reminders_and_exports():
@@ -183,4 +193,91 @@ def test_ai_tutor_context_and_performance_summary():
     assert subs[0]["name"] in ctx
     assert topics[0]["name"] in ctx
     assert "Weekly Study Hours:" in ctx
+
+
+def test_document_extraction_for_pdf_docx_pptx_txt():
+    import io
+    from docx import Document
+    from fpdf import FPDF
+    from pptx import Presentation
+
+    # 1. TXT
+    txt, ext, warn = documents.extract_text_from_upload("notes.txt", b"Neural networks learn weights via backpropagation.")
+    assert ext == "txt" and warn is None and "backpropagation" in txt
+
+    # 2. PDF via fpdf2 -> pypdf
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    pdf.cell(180, 10, "Gradient descent minimizes loss functions iteratively.")
+    pdf_bytes = bytes(pdf.output())
+    pdf_txt, ext, warn = documents.extract_text_from_upload("chapter1.pdf", pdf_bytes)
+    assert ext == "pdf" and warn is None and "Gradient descent" in pdf_txt
+
+    # 3. DOCX
+    doc = Document()
+    doc.add_paragraph("Decision trees split features using information gain.")
+    buf_docx = io.BytesIO()
+    doc.save(buf_docx)
+    docx_txt, ext, warn = documents.extract_text_from_upload("lecture.docx", buf_docx.getvalue())
+    assert ext == "docx" and warn is None and "Decision trees" in docx_txt
+
+    # 4. PPTX
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[1])
+    slide.shapes.title.text = "Support Vector Machines"
+    slide.placeholders[1].text = "Maximize margin between classes."
+    buf_pptx = io.BytesIO()
+    prs.save(buf_pptx)
+    pptx_txt, ext, warn = documents.extract_text_from_upload("slides.pptx", buf_pptx.getvalue())
+    assert ext == "pptx" and warn is None and "Support Vector Machines" in pptx_txt
+
+
+def test_document_autoprep_quiz_and_prediction_loop(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    _, _, u = auth.register_student("Doc Student", "doc@example.com", "pass1234")
+    sid = db.add_subject(u["id"], "Machine Learning", None, 85.0, "Medium")
+    tid = db.add_topic(u["id"], sid, "Supervised Learning", "Medium", "Learning", 25.0, 0, "")
+
+    sample_text = (
+        "Supervised learning trains models on labeled examples consisting of input features and target labels. "
+        "Linear regression predicts continuous numeric outputs, whereas logistic regression handles binary classification. "
+        "Overfitting occurs when a model memorizes training noise and generalizes poorly to unseen validation data. "
+        "Cross-validation and regularization help prevent overfitting."
+    )
+    prep_data = documents.analyze_document_and_generate_prep(
+        "Machine Learning", "Supervised Learning", sample_text, num_mcqs=4, num_short=3, num_long=2
+    )
+    assert prep_data["calm_summary"]
+    assert len(prep_data["mcqs"]) >= 2
+    assert len(prep_data["short_questions"]) >= 2
+    assert len(prep_data["long_questions"]) >= 1
+
+    doc_id = db.add_study_document(
+        u["id"], sid, "ml_notes.txt", "txt", sample_text,
+        prep_data["calm_summary"], prep_data["key_concepts"], prep_data["difficulty_estimate"], topic_id=tid,
+    )
+    prep_id = db.save_prep_set(
+        u["id"], sid, "ML Prep Pack", prep_data["mcqs"], prep_data["short_questions"], prep_data["long_questions"],
+        document_id=doc_id, topic_id=tid,
+    )
+    prep_set = db.get_prep_sets(u["id"], document_id=doc_id)[0]
+    assert prep_set["id"] == prep_id
+
+    # Complete quiz with all correct answers -> updates performance_records & topic progress
+    perfect_choices = [int(q["answer_index"]) for q in prep_set["mcqs"]]
+    result = documents.complete_document_quiz(u["id"], prep_set, perfect_choices, log_to_performance=True)
+    assert result["score_pct"] == 100.0
+    assert len(db.get_performance_records(u["id"], sid)) == 1
+    updated_topic = db.get_topics(u["id"], sid)[0]
+    assert updated_topic["completion_pct"] > 25.0
+    assert updated_topic["revision_count"] == 1
+
+    # AI Tutor context picks up uploaded document summary
+    sub = db.get_subject(u["id"], sid)
+    ctx = ai_tutor.build_student_context(u["id"], sub, updated_topic)
+    assert "ml_notes.txt" in ctx
 

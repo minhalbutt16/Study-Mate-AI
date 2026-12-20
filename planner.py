@@ -42,6 +42,11 @@ def generate_daily_plan(
     for t in topics:
         topics_by_sub.setdefault(t["subject_id"], []).append(t)
 
+    prep_sets = db.get_prep_sets(user_id)
+    unattempted_by_sub: set[int] = {
+        int(p["subject_id"]) for p in prep_sets if int(p.get("attempts_count", 0)) == 0
+    }
+
     total_minutes = max(30, int(round(available_hours * 60)))
     candidates: list[dict[str, Any]] = []
 
@@ -51,7 +56,8 @@ def generate_daily_plan(
         pred_score = float(sub["predicted_score"])
         target_marks = float(sub["target_marks"])
         gap = max(0.0, target_marks - pred_score)
-        urgency = (100.0 - pred_score) * 1.1 + gap * 0.9 + (40.0 / max(1.0, float(days_rem)))
+        doc_bonus = 6.0 if sid in unattempted_by_sub else 0.0
+        urgency = (100.0 - pred_score) * 1.1 + gap * 0.9 + (40.0 / max(1.0, float(days_rem))) + doc_bonus
 
         sub_topics = topics_by_sub.get(sid, [])
         if not sub_topics:
@@ -125,7 +131,10 @@ def complete_plan_task(user_id: int, task_id: int, completed: bool) -> dict[str,
 def render_planner_page(user_id: int) -> None:
     """Render the Smart Daily Study Planner page."""
     st.title("🗓️ Smart Study Planner")
-    st.caption("Automatically prioritizes weak subjects, unfinished topics, exam proximity, and available study hours.")
+    st.caption(
+        "Calm, realistic daily study blocks prioritized around your weak subjects, uploaded books/slides, and exam dates — "
+        "designed to help you prepare steadily without stress."
+    )
 
     subjects = db.get_subjects(user_id)
     if not subjects:
